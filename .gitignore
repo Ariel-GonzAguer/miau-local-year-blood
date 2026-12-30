@@ -1,0 +1,3 @@
+miau-local-year
+*.o
+/target/

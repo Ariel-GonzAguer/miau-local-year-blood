@@ -1,0 +1,221 @@
+namespace miau_local_year
+
+pub const VERSION: str = "0.1.0"
+
+@derive(std.Show)
+pub struct CliFail {
+    message: str,
+}
+
+pub struct CliOptions {
+    pub paths: Vec<str>,
+    pub year: Option<i64>,
+    pub json: bool,
+    pub html: Option<str>,
+    pub serve: bool,
+    pub port: u64,
+    pub no_color: bool,
+    pub help: bool,
+    pub version: bool,
+}
+
+fn require_value(args: Vec<str>, index: u64, flag: str) -> str fails { CliFail } {
+    if index + 1 >= args.len() {
+        fail CliFail { message: "argumento ${flag}: se espera un valor" }
+    }
+    args[index + 1].clone()
+}
+
+fn parse_integer(raw: str, flag: str) -> i64 fails { CliFail } {
+    let bytes = std.bytes.of_str(raw)
+    let start: u64 = 0
+    if bytes.len() > 0 && bytes[0] == 45u8 {
+        start = 1
+    }
+    if start >= bytes.len() {
+        fail CliFail { message: "argumento ${flag}: se espera un entero" }
+    }
+    let i: u64 = start
+    while i < bytes.len() {
+        let b = bytes[i]
+        if b < 48u8 || b > 57u8 {
+            fail CliFail { message: "argumento ${flag}: se espera un entero" }
+        }
+        i = i + 1
+    }
+    try { std.num.parse_i64(raw)? } catch { std.Overflow { .. } => 9223372036854775807, std.Malformed { .. } => 9223372036854775807 }
+}
+
+pub fn parse_args(args: Vec<str>) -> CliOptions fails { CliFail } {
+    let options = CliOptions {
+        paths: Vec.new(),
+        year: .None,
+        json: false,
+        html: .None,
+        serve: false,
+        port: 8765,
+        no_color: false,
+        help: false,
+        version: false,
+    }
+    let positional_only = false
+    let index: u64 = 0
+    while index < args.len() {
+        let arg = args[index].clone()
+        if positional_only {
+            options.paths.push(arg)
+        } else if arg == "--" {
+            positional_only = true
+        } else if arg == "--help" || arg == "-h" {
+            options.help = true
+        } else if arg == "--version" {
+            options.version = true
+        } else if arg == "--json" {
+            options.json = true
+        } else if arg == "--serve" {
+            options.serve = true
+        } else if arg == "--no-color" {
+            options.no_color = true
+        } else if arg == "--year" {
+            let value = parse_integer(require_value(args, index, "--year"), "--year")?
+            options.year = .Some(value)
+            index = index + 1
+        } else if arg.starts_with("--year=") {
+            let value = parse_integer(arg[7..arg.len()].clone(), "--year")?
+            options.year = .Some(value)
+        } else if arg == "--port" {
+            let value = parse_integer(require_value(args, index, "--port"), "--port")?
+            options.port = if value < 0 { 0u64 } else { value.to_u64() }
+            index = index + 1
+        } else if arg.starts_with("--port=") {
+            let value = parse_integer(arg[7..arg.len()].clone(), "--port")?
+            options.port = if value < 0 { 0u64 } else { value.to_u64() }
+        } else if arg == "--html" {
+            options.html = .Some(require_value(args, index, "--html")?)
+            index = index + 1
+        } else if arg.starts_with("--html=") {
+            options.html = .Some(arg[7..arg.len()].clone())
+        } else if arg.starts_with("-") {
+            fail CliFail { message: "argumento no reconocido: ${arg}" }
+        } else {
+            options.paths.push(arg)
+        }
+        index = index + 1
+    }
+    options
+}
+
+pub fn help_text() -> str {
+    let out = """
+usage: miau-local-year [-h] [--year YEAR] [--json] [--html FILE] [--serve]
+                       [--port PORT] [--no-color] [--version]
+                       [paths ...]
+
+Recap tipo Spotify Wrapped del trabajo Git del año, en terminal y web.
+
+positional arguments:
+  paths        Repos o directorios con repos (por defecto: directorio actual)
+
+options:
+  -h, --help    show this help message and exit
+  --year YEAR   Año a resumir (por defecto: año actual)
+  --json        Imprimir el informe como JSON
+  --html FILE   Guardar un HTML autocontenido
+  --serve       Servir el HTML en 127.0.0.1
+  --port PORT   Puerto para --serve (por defecto: 8765)
+  --no-color    Desactivar colores en la terminal
+  --version     show program's version number and exit
+"""
+    out.push("\n")
+    out
+}
+
+fn write_out_str(s: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out_no_sigpipe(std.bytes.of_str(s))?
+}
+
+fn dirname_of(path: str) -> str {
+    let slash: u64 = try { std.text.rfind(path, "/")? } catch { std.NotFound { .. } => return "." }
+    if slash == 0 { return "/" }
+    path[0..slash].clone()
+}
+
+fn atomic_write_text(path: str, content: str) needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let expanded = expand_home(path)
+    let dir = dirname_of(expanded.clone())
+    std.sys.Fs.make_dir_all(dir.clone())?
+    let temp = std.path.join(dir, ".${basename(expanded.clone())}.tmp-${u64_to_string(std.sys.Process.pid().to_u64())}")
+    let write_error: Option<std.sys.IoError> = try { std.sys.Fs.write(temp.clone(), std.bytes.of_str(content))?; .None } catch { e => .Some(e) }
+    match write_error {
+        .Some(e) => {
+            try { std.sys.Fs.remove(temp.clone())? } catch { std.sys.IoError { .. } => () }
+            fail e
+        },
+        .None => {
+            let rename_error: Option<std.sys.IoError> = try { std.sys.Fs.rename(temp.clone(), expanded)?; .None } catch { e => .Some(e) }
+            try { std.sys.Fs.remove(temp.clone())? } catch { std.sys.IoError { .. } => () }
+            match rename_error {
+                .Some(e) => fail e,
+                .None => (),
+            }
+        },
+    }
+}
+
+fn html_path_present(options: CliOptions) -> bool {
+    match options.html {
+        .Some(p) => !p.is_empty(),
+        .None => false,
+    }
+}
+
+pub fn run(argv: Vec<str>) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Net, std.sys.Poll, std.sys.Signals } fails { CliFail, NoCommits, std.sys.IoError } {
+    let options = parse_args(argv)?
+    if options.help {
+        write_out_str(help_text())?
+        return 0
+    }
+    if options.version {
+        write_out_str("miau-local-year ${VERSION}\n")?
+        return 0
+    }
+    let year: u64 = match options.year {
+        .Some(y) => {
+            if y < 1970 || y > 2100 {
+                fail CliFail { message: "--year debe estar entre 1970 y 2100" }
+            }
+            y.to_u64()
+        },
+        .None => now_local_year(),
+    }
+    if options.serve && (options.port < 1024 || options.port > 65535) {
+        fail CliFail { message: "--port debe estar entre 1024 y 65535" }
+    }
+    let repos = discover_repos(options.paths)?
+    let repo_inputs: Vec<RepoInput> = Vec.new()
+    for repo in repos {
+        repo_inputs.push(RepoInput { path: repo.clone(), commits: collect_commits(repo, year)? })
+    }
+    let data = build_wrapped(repo_inputs, year)?
+    let html_content = render_html(data)
+    if html_path_present(options) {
+        let html_path = match options.html { .Some(p) => p, .None => "" }
+        atomic_write_text(html_path, html_content)?
+    }
+    if options.json {
+        let json_out = std.json.encode_pretty_with(data, std.json.PrettyOptions {})
+        write_out_str("${json_out}\n")?
+    } else {
+        let no_color_set = match std.sys.Env.var_non_empty("NO_COLOR") { .Some(_) => true, .None => false }
+        let color = !options.no_color && !no_color_set && std.sys.Stdio.is_tty(1)
+        write_out_str(render_text(data, color))?
+    }
+    if html_path_present(options) {
+        let html_path = match options.html { .Some(p) => p, .None => "" }
+        write_out_str("Wrapped guardado en ${expand_home(html_path)}\n")?
+    }
+    if options.serve {
+        return serve_html(html_content, options.port.to_u16())
+    }
+    0
+}

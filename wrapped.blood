@@ -1,0 +1,480 @@
+namespace miau_local_year
+
+@derive(std.Show)
+pub struct NoCommits {
+    year: u64,
+}
+
+fn ext_lang(suffix: str) -> Option<str> {
+    if suffix == "py" { return .Some("Python") }
+    if suffix == "js" { return .Some("JavaScript") }
+    if suffix == "jsx" { return .Some("JSX") }
+    if suffix == "mjs" || suffix == "cjs" { return .Some("JavaScript") }
+    if suffix == "ts" { return .Some("TypeScript") }
+    if suffix == "tsx" { return .Some("TSX") }
+    if suffix == "md" { return .Some("Markdown") }
+    if suffix == "json" { return .Some("JSON") }
+    if suffix == "css" { return .Some("CSS") }
+    if suffix == "scss" { return .Some("SCSS") }
+    if suffix == "html" { return .Some("HTML") }
+    if suffix == "sh" || suffix == "bash" { return .Some("Shell") }
+    if suffix == "yml" || suffix == "yaml" { return .Some("YAML") }
+    if suffix == "toml" { return .Some("TOML") }
+    if suffix == "service" || suffix == "timer" { return .Some("systemd") }
+    if suffix == "conf" { return .Some("Config") }
+    if suffix == "sql" { return .Some("SQL") }
+    if suffix == "go" { return .Some("Go") }
+    if suffix == "rs" { return .Some("Rust") }
+    if suffix == "rb" { return .Some("Ruby") }
+    if suffix == "php" { return .Some("PHP") }
+    if suffix == "java" { return .Some("Java") }
+    if suffix == "kt" { return .Some("Kotlin") }
+    if suffix == "c" { return .Some("C") }
+    if suffix == "h" { return .Some("C") }
+    if suffix == "cpp" { return .Some("C++") }
+    if suffix == "hpp" { return .Some("C++") }
+    if suffix == "txt" { return .Some("Texto") }
+    if suffix == "lock" { return .Some("Lockfile") }
+    .None
+}
+
+pub fn language_for(path: str) -> Option<str> {
+    let name: str = try { path[std.text.rfind(path, "/")? + 1..path.len()].clone() } catch { std.NotFound { .. } => path.clone() }
+    let dot: u64 = try { std.text.rfind(name, ".")? } catch { std.NotFound { .. } => 0 }
+    if dot == 0 { return .None }
+    let suffix = to_lower(name[dot + 1..name.len()].clone())
+    if suffix.is_empty() { return .None }
+    match ext_lang(suffix.clone()) {
+        .Some(l) => .Some(l),
+        .None => {
+            if suffix.len() <= 4 { .Some(std.text.upper(suffix)) } else { .Some(suffix) }
+        },
+    }
+}
+
+pub fn commit_type(subject: str) -> Option<str> {
+    let bytes = std.bytes.of_str(subject)
+    let i: u64 = 0
+    while i < bytes.len() {
+        let c = bytes[i]
+        if (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) { i = i + 1 } else { break }
+    }
+    if i == 0 { return .None }
+    let letters = subject[0..i].clone()
+    let j: u64 = i
+    if j < bytes.len() && bytes[j] == 40u8 {
+        let k: u64 = j + 1
+        let closed: u64 = k
+        while closed < bytes.len() {
+            if bytes[closed] == 41u8 { break }
+            closed = closed + 1
+        }
+        if closed >= bytes.len() { return .None }
+        j = closed + 1
+    }
+    if j < bytes.len() && bytes[j] == 33u8 { j = j + 1 }
+    if j >= bytes.len() || bytes[j] != 58u8 { return .None }
+    let after: u64 = j + 1
+    if after >= bytes.len() { return .None }
+    let c = bytes[after]
+    if !(c == 32u8 || (c >= 9u8 && c <= 13u8)) { return .None }
+    .Some(to_lower(letters))
+}
+
+fn ranked(counter: Map<str, u64>, limit: u64) -> Vec<CountItem> {
+    let items: Vec<CountItem> = Vec.new()
+    for pair in counter.entries() {
+        items.push(CountItem { name: pair.0.clone(), count: pair.1 })
+    }
+    items.sort_by(|a: CountItem, b: CountItem| -> std.Ordering {
+        if a.count > b.count { return std.Ordering.Less }
+        if a.count < b.count { return std.Ordering.Greater }
+        std.text.cmp(a.name.clone(), b.name.clone())
+    })
+    let out: Vec<CountItem> = Vec.new()
+    let n = if items.len() < limit { items.len() } else { limit }
+    let i: u64 = 0
+    while i < n {
+        out.push(items[i].clone())
+        i = i + 1
+    }
+    out
+}
+
+fn ranked_lines(counter: Map<str, u64>, limit: u64) -> Vec<LineItem> {
+    let items: Vec<LineItem> = Vec.new()
+    for pair in counter.entries() {
+        items.push(LineItem { name: pair.0.clone(), lines: pair.1 })
+    }
+    items.sort_by(|a: LineItem, b: LineItem| -> std.Ordering {
+        if a.lines > b.lines { return std.Ordering.Less }
+        if a.lines < b.lines { return std.Ordering.Greater }
+        std.text.cmp(a.name.clone(), b.name.clone())
+    })
+    let out: Vec<LineItem> = Vec.new()
+    let n = if items.len() < limit { items.len() } else { limit }
+    let i: u64 = 0
+    while i < n {
+        out.push(items[i].clone())
+        i = i + 1
+    }
+    out
+}
+
+fn ranked_numbers(counter: Map<u64, u64>) -> Vec<(u64, u64)> {
+    let items: Vec<(u64, u64)> = counter.entries()
+    items.sort_by(|a: (u64, u64), b: (u64, u64)| -> std.Ordering {
+        if a.1 > b.1 { return std.Ordering.Less }
+        if a.1 < b.1 { return std.Ordering.Greater }
+        if a.0 < b.0 { return std.Ordering.Less }
+        if a.0 > b.0 { return std.Ordering.Greater }
+        std.Ordering.Equal
+    })
+    items
+}
+
+fn busiest(counter: Map<str, u64>) -> (str, u64) {
+    let items: Vec<(str, u64)> = counter.entries()
+    items.sort_by(|a: (str, u64), b: (str, u64)| -> std.Ordering {
+        if a.1 > b.1 { return std.Ordering.Less }
+        if a.1 < b.1 { return std.Ordering.Greater }
+        std.text.cmp(a.0.clone(), b.0.clone())
+    })
+    if items.len() == 0 { ("", 0) } else { (items[0].0.clone(), items[0].1) }
+}
+
+pub fn day_key(commit: CommitRecord) -> str needs { std.sys.Clock } {
+    local_day_key(commit.timestamp)
+}
+
+pub fn hour_of(commit: CommitRecord) -> u64 needs { std.sys.Clock } {
+    local_hour(commit.timestamp)
+}
+
+pub fn longest_streak(days: Map<str, bool>) -> LongestStreak {
+    let ordered: Vec<str> = days.keys()
+    if ordered.len() == 0 {
+        return LongestStreak { start: .None, end: .None, days: 0 }
+    }
+    ordered.sort()
+    let best_len: u64 = 0
+    let best_start: str = ""
+    let best_end: str = ""
+    let run_start: str = ""
+    let previous: Option<str> = .None
+    for current in ordered {
+        let gap: i64 = match previous {
+            .Some(p) => day_key_to_epoch_days(current.clone()) - day_key_to_epoch_days(p),
+            .None => 1,
+        }
+        if previous is .None || gap != 1 {
+            run_start = current.clone()
+        }
+        let run_len: u64 = (day_key_to_epoch_days(current.clone()) - day_key_to_epoch_days(run_start.clone()) + 1).to_u64()
+        if run_len > best_len {
+            best_len = run_len
+            best_start = run_start.clone()
+            best_end = current.clone()
+        }
+        previous = .Some(current.clone())
+    }
+    LongestStreak { start: .Some(best_start), end: .Some(best_end), days: best_len }
+}
+
+fn commit_brief(commit: CommitRecord) -> CommitBrief needs { std.sys.Clock } {
+    let short: str = if commit.hash.len() > 7 { commit.hash[0..7].clone() } else { commit.hash.clone() }
+    CommitBrief {
+        repo: commit.repo.clone(),
+        hash: short,
+        author: commit.author.clone(),
+        date: day_key(commit.clone()),
+        subject: commit.subject.clone(),
+    }
+}
+
+fn ordered_commits(commits: Vec<CommitRecord>) -> Vec<CommitRecord> {
+    let ordered = commits.clone()
+    ordered.sort_by(|a: CommitRecord, b: CommitRecord| -> std.Ordering {
+        if a.timestamp < b.timestamp { return std.Ordering.Less }
+        if a.timestamp > b.timestamp { return std.Ordering.Greater }
+        std.text.cmp(a.hash.clone(), b.hash.clone())
+    })
+    ordered
+}
+
+fn summarize(commits: Vec<CommitRecord>) -> InternalSummary needs { std.sys.Clock } {
+    let authors: Map<str, u64> = Map.new()
+    let files: Map<str, u64> = Map.new()
+    let languages: Map<str, u64> = Map.new()
+    let days: Map<str, u64> = Map.new()
+    let hours: Map<u64, u64> = Map.new()
+    let types: Map<str, u64> = Map.new()
+    let additions: u64 = 0
+    let deletions: u64 = 0
+    for commit in commits {
+        authors.insert(commit.author.clone(), (authors.get_cloned(commit.author.clone()) ?? 0) + 1)
+        for path in commit.files {
+            files.insert(path.clone(), (files.get_cloned(path.clone()) ?? 0) + 1)
+        }
+        for fa in commit.file_adds {
+            match language_for(fa.path.clone()) {
+                .Some(language) => {
+                    if fa.added > 0 {
+                        languages.insert(language.clone(), (languages.get_cloned(language.clone()) ?? 0) + fa.added)
+                    }
+                },
+                .None => (),
+            }
+        }
+        let day = day_key(commit)
+        days.insert(day.clone(), (days.get_cloned(day.clone()) ?? 0) + 1)
+        let hour = hour_of(commit)
+        hours.insert(hour, (hours.get_cloned(hour) ?? 0) + 1)
+        match commit_type(commit.subject) {
+            .Some(t) => types.insert(t.clone(), (types.get_cloned(t.clone()) ?? 0) + 1),
+            .None => (),
+        }
+        additions = additions + commit.additions
+        deletions = deletions + commit.deletions
+    }
+    let ordered = ordered_commits(commits)
+    let (day_key_value, day_count) = busiest(days)
+    let ranked_hours = ranked_numbers(hours)
+    let (hour_key, hour_count): (u64, u64) = if ranked_hours.len() == 0 { (0u64, 0u64) } else { (ranked_hours[0].0, ranked_hours[0].1) }
+    InternalSummary {
+        commits: commits.len(),
+        additions: additions,
+        deletions: deletions,
+        authors: ranked(authors, 3),
+        files: ranked(files, 5),
+        languages: ranked_lines(languages, 5),
+        commit_types: ranked(types, 5),
+        first: commit_brief(ordered[0].clone()),
+        last: commit_brief(ordered[ordered.len() - 1].clone()),
+        busiest_day: BusiestDay { date: day_key_value, commits: day_count },
+        busiest_hour: BusiestHour { hour: hour_key, commits: hour_count },
+    }
+}
+
+struct TopFileEntry {
+    repo: str,
+    path: str,
+    count: u64,
+}
+
+fn build_awards(data: WrappedReport, all_commits: Vec<CommitRecord>) -> Vec<Award> needs { std.sys.Clock } {
+    let list: Vec<Award> = Vec.new()
+    let top_repo = data.repos[0].clone()
+    list.push(Award {
+        title: "Repo estrella",
+        value: top_repo.name.clone(),
+        detail: "${fmt_u64(top_repo.commits)} commits · +${fmt_u64(top_repo.additions)} / -${fmt_u64(top_repo.deletions)}",
+    })
+    let day_counter: Map<str, u64> = Map.new()
+    let repo_by_day: Map<str, Map<str, bool>> = Map.new()
+    for commit in all_commits {
+        let day = day_key(commit)
+        day_counter.insert(day.clone(), (day_counter.get_cloned(day.clone()) ?? 0) + 1)
+        let day_set = repo_by_day.get_cloned(day.clone()) ?? Map.new()
+        day_set.insert(commit.repo.clone(), true)
+        repo_by_day.insert(day.clone(), day_set)
+    }
+    let (day_value, day_count) = busiest(day_counter)
+    let day_repos_set = repo_by_day.get_cloned(day_value.clone()) ?? Map.new()
+    let day_repos: Vec<str> = day_repos_set.keys()
+    day_repos.sort()
+    let joined: str = ""
+    let i: u64 = 0
+    while i < day_repos.len() {
+        if i > 0 { joined.push(", ") }
+        joined.push(day_repos[i].clone())
+        i = i + 1
+    }
+    list.push(Award {
+        title: "Día épico",
+        value: day_value,
+        detail: "${fmt_u64(day_count)} commits en ${joined}",
+    })
+    let hour_counter: Map<str, u64> = Map.new()
+    for commit in all_commits {
+        let key = u64_to_string(hour_of(commit.clone()))
+        hour_counter.insert(key.clone(), (hour_counter.get_cloned(key.clone()) ?? 0) + 1)
+    }
+    let (hour_value, hour_count) = busiest(hour_counter)
+    let hour: u64 = try { std.num.parse_u64(hour_value)? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+    let next = (hour + 1) % 24
+    list.push(Award {
+        title: "Hora pico",
+        value: "${pad2(hour)}:00–${pad2(next)}:00",
+        detail: "${fmt_u64(hour_count)} commits",
+    })
+    let streak = data.longest_streak.clone()
+    if streak.days > 1 {
+        let start = streak.start ?? ""
+        let end = streak.end ?? ""
+        list.push(Award {
+            title: "Racha",
+            value: "${fmt_u64(streak.days)} días seguidos",
+            detail: "del ${start} al ${end}",
+        })
+    }
+    if data.top_files.len() > 0 {
+        let top_file = data.top_files[0].clone()
+        list.push(Award {
+            title: "Archivo mimado",
+            value: top_file.name.clone(),
+            detail: "${fmt_u64(top_file.count)} cambios",
+        })
+    }
+    if data.languages.len() > 0 {
+        let top_language = data.languages[0].clone()
+        list.push(Award {
+            title: "Lenguaje estrella",
+            value: top_language.name.clone(),
+            detail: "+${fmt_u64(top_language.lines)} líneas agregadas",
+        })
+    }
+    if data.commit_types.len() > 0 {
+        let top_type = data.commit_types[0].clone()
+        list.push(Award {
+            title: "Tipo de commit favorito",
+            value: top_type.name.clone(),
+            detail: "${fmt_u64(top_type.count)} veces",
+        })
+    }
+    if data.authors.len() > 0 {
+        let top_author = data.authors[0].clone()
+        list.push(Award {
+            title: "Autor del año",
+            value: top_author.name.clone(),
+            detail: "${fmt_u64(top_author.count)} commits",
+        })
+    }
+    let ordered = ordered_commits(all_commits.clone())
+    let first = ordered[0].clone()
+    let last = ordered[ordered.len() - 1].clone()
+    list.push(Award {
+        title: "Primer commit",
+        value: "${day_key(first.clone())} · ${first.repo.clone()}",
+        detail: "${first.hash[0..hash_len(first.hash)].clone()} · ${first.subject.clone()}",
+    })
+    list.push(Award {
+        title: "Último commit",
+        value: "${day_key(last.clone())} · ${last.repo.clone()}",
+        detail: "${last.hash[0..hash_len(last.hash)].clone()} · ${last.subject.clone()}",
+    })
+    list
+}
+
+fn hash_len(hash: str) -> u64 {
+    if hash.len() > 7 { 7 } else { hash.len() }
+}
+
+pub fn build_wrapped(repo_inputs: Vec<RepoInput>, year: u64) -> WrappedReport needs { std.sys.Clock } fails { NoCommits } {
+    let bundles: Vec<RepoInput> = Vec.new()
+    for entry in repo_inputs {
+        if entry.commits.len() > 0 {
+            bundles.push(RepoInput { path: entry.path.clone(), commits: entry.commits.clone() })
+        }
+    }
+    bundles.sort_by(|a: RepoInput, b: RepoInput| -> std.Ordering {
+        if a.commits.len() > b.commits.len() { return std.Ordering.Less }
+        if a.commits.len() < b.commits.len() { return std.Ordering.Greater }
+        std.text.cmp(basename(a.path.clone()), basename(b.path.clone()))
+    })
+    if bundles.len() == 0 {
+        fail NoCommits { year: year }
+    }
+    let repos: Vec<RepoSummary> = Vec.new()
+    for bundle in bundles {
+        let summary = summarize(bundle.commits.clone())
+        repos.push(RepoSummary {
+            name: basename(bundle.path.clone()),
+            path: bundle.path.clone(),
+            commits: summary.commits,
+            additions: summary.additions,
+            deletions: summary.deletions,
+            authors: summary.authors,
+            files: summary.files,
+            languages: summary.languages,
+            commit_types: summary.commit_types,
+            first: summary.first,
+            last: summary.last,
+            busiest_day: summary.busiest_day,
+            busiest_hour: summary.busiest_hour,
+        })
+    }
+    let all_commits: Vec<CommitRecord> = Vec.new()
+    for bundle in bundles {
+        for c in bundle.commits {
+            all_commits.push(c.clone())
+        }
+    }
+    let global_summary = summarize(all_commits.clone())
+    let file_counter: Map<str, TopFileEntry> = Map.new()
+    for commit in all_commits {
+        for path in commit.files {
+            let key = "${commit.repo.clone()}\u{0}${path.clone()}"
+            let existing = file_counter.get_cloned(key.clone())
+            match existing {
+                .Some(e) => file_counter.insert(key, TopFileEntry { repo: e.repo, path: e.path, count: e.count + 1 }),
+                .None => file_counter.insert(key, TopFileEntry { repo: commit.repo.clone(), path: path.clone(), count: 1 }),
+            }
+        }
+    }
+    let file_items: Vec<(str, TopFileEntry)> = file_counter.entries()
+    file_items.sort_by(|a: (str, TopFileEntry), b: (str, TopFileEntry)| -> std.Ordering {
+        if a.1.count > b.1.count { return std.Ordering.Less }
+        if a.1.count < b.1.count { return std.Ordering.Greater }
+        std.text.cmp(a.0.clone(), b.0.clone())
+    })
+    let top_files: Vec<CountItem> = Vec.new()
+    let file_n = if file_items.len() < 8 { file_items.len() } else { 8 }
+    let fi: u64 = 0
+    while fi < file_n {
+        top_files.push(CountItem { name: "${file_items[fi].1.repo.clone()}/${file_items[fi].1.path.clone()}", count: file_items[fi].1.count })
+        fi = fi + 1
+    }
+    let days: Map<str, bool> = Map.new()
+    let author_set: Map<str, bool> = Map.new()
+    for commit in all_commits {
+        days.insert(day_key(commit.clone()), true)
+        author_set.insert(commit.author.clone(), true)
+    }
+    let data = WrappedReport {
+        year: year,
+        generated_at: now_local_iso(),
+        totals: Totals {
+            repos: repos.len(),
+            commits: global_summary.commits,
+            additions: global_summary.additions,
+            deletions: global_summary.deletions,
+            authors: author_set.len(),
+            active_days: days.len(),
+        },
+        repos: repos,
+        top_files: top_files,
+        languages: global_summary.languages,
+        commit_types: global_summary.commit_types,
+        authors: global_summary.authors,
+        busiest_day: global_summary.busiest_day,
+        busiest_hour: global_summary.busiest_hour,
+        longest_streak: longest_streak(days),
+        awards: [],
+    }
+    let awards = build_awards(data.clone(), all_commits)
+    WrappedReport {
+        year: data.year,
+        generated_at: data.generated_at,
+        totals: data.totals,
+        repos: data.repos,
+        top_files: data.top_files,
+        languages: data.languages,
+        commit_types: data.commit_types,
+        authors: data.authors,
+        busiest_day: data.busiest_day,
+        busiest_hour: data.busiest_hour,
+        longest_streak: data.longest_streak,
+        awards: awards,
+    }
+}

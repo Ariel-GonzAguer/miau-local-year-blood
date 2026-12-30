@@ -1,0 +1,255 @@
+namespace miau_local_year
+
+const LISTENER_TOKEN: u64 = 1
+const SIGNAL_TOKEN: u64 = 2
+
+struct RequestHead {
+    method: str,
+    path: str,
+    host: str,
+}
+
+fn errno_name(kind: std.sys.IoKind) -> str {
+    match kind {
+        .Exists => "EADDRINUSE",
+        .Denied => "EACCES",
+        .NotPermitted => "EPERM",
+        _ => "EADDRNOTAVAIL",
+    }
+}
+
+fn push_base_headers(mut out: str) {
+    out.push("Content-Security-Policy: ${CSP}\r\n")
+    out.push("X-Content-Type-Options: nosniff\r\n")
+    out.push("Referrer-Policy: no-referrer\r\n")
+    out.push("X-Frame-Options: DENY\r\n")
+    out.push("Permissions-Policy: camera=(), microphone=(), geolocation=()\r\n")
+}
+
+fn response_not_allowed() -> str {
+    let out: str = "HTTP/1.1 405 Method Not Allowed\r\n"
+    push_base_headers(mut out)
+    out.push("Allow: GET, HEAD\r\n")
+    out.push("Content-Type: text/plain; charset=utf-8\r\n")
+    out.push("Content-Length: 18\r\n")
+    out.push("\r\n")
+    out.push("Method Not Allowed")
+    out
+}
+
+fn response_forbidden(with_body: bool) -> str {
+    let out: str = "HTTP/1.1 403 Forbidden\r\n"
+    push_base_headers(mut out)
+    out.push("Content-Type: text/plain; charset=utf-8\r\n")
+    out.push("Content-Length: 9\r\n")
+    out.push("\r\n")
+    if with_body { out.push("Forbidden") }
+    out
+}
+
+fn response_not_found(with_body: bool) -> str {
+    let out: str = "HTTP/1.1 404 Not Found\r\n"
+    push_base_headers(mut out)
+    out.push("Content-Type: text/plain; charset=utf-8\r\n")
+    out.push("Content-Length: 9\r\n")
+    out.push("\r\n")
+    if with_body { out.push("Not Found") }
+    out
+}
+
+fn response_ok(payload: str, with_body: bool) -> str {
+    let out: str = "HTTP/1.1 200 OK\r\n"
+    push_base_headers(mut out)
+    out.push("Content-Type: text/html; charset=utf-8\r\n")
+    out.push("Content-Length: ${u64_to_string(payload.len())}\r\n")
+    out.push("Cache-Control: no-store\r\n")
+    out.push("\r\n")
+    if with_body { out.push(payload) }
+    out
+}
+
+pub fn loopback_host_ok(host: str) -> bool {
+    let h = std.text.lower(host)
+    let base: str = h.clone()
+    let rest: str = ""
+    if h.starts_with("[") {
+        let close: u64 = try { std.text.find(h, "]")? } catch { std.NotFound { .. } => return false }
+        if close == 0 { return false }
+        base = h[0..close + 1].clone()
+        rest = h[close + 1..h.len()].clone()
+    } else {
+        let colon: Option<u64> = try { .Some(std.text.rfind(h, ":")?) } catch { std.NotFound { .. } => .None }
+        match colon {
+            .Some(c) => {
+                base = h[0..c].clone()
+                rest = h[c..h.len()].clone()
+            },
+            .None => (),
+        }
+    }
+    if !rest.is_empty() {
+        if !rest.starts_with(":") { return false }
+        let digits = rest[1..rest.len()].clone()
+        if digits.is_empty() { return false }
+        for b in std.bytes.of_str(digits) {
+            if b < 48u8 || b > 57u8 { return false }
+        }
+    }
+    base == "127.0.0.1" || base == "localhost" || base == "[::1]"
+}
+
+fn parse_head(buf: std.bytes.Bytes) -> Option<RequestHead> {
+    let text = std.text.from_utf8_lossy(buf)
+    let nl: u64 = try { std.text.find(text, "\r\n")? } catch { std.NotFound { .. } => return .None }
+    if nl == 0 { return .None }
+    let first = text[0..nl].clone()
+    let sp1: u64 = try { std.text.find(first, " ")? } catch { std.NotFound { .. } => return .None }
+    if sp1 == 0 { return .None }
+    let method = first[0..sp1].clone()
+    let tail = first[sp1 + 1..first.len].clone()
+    let sp2: u64 = try { std.text.rfind(tail, " ")? } catch { std.NotFound { .. } => return .None }
+    if sp2 == 0 { return .None }
+    let target = tail[0..sp2].clone()
+    let q: u64 = try { std.text.find(target, "?")? } catch { std.NotFound { .. } => target.len() }
+    let path = target[0..q].clone()
+    let host: str = ""
+    let pos: u64 = nl + 2
+    while pos < text.len() {
+        let end: u64 = try { std.text.find_from(text, "\r\n", pos)? } catch { std.NotFound { .. } => break }
+        let line = text[pos..end].clone()
+        let low = std.text.lower(line)
+        if low.starts_with("host:") {
+            host = std.text.trim(line[5..line.len].clone())
+        }
+        pos = end + 2
+    }
+    .Some(RequestHead { method: method, path: path, host: host })
+}
+
+fn close_raw_fd(fd: i32) needs { std.sys.Net } {
+    let f = std.os.from_raw(fd)
+    std.sys.Net.close_quiet(move f)
+}
+
+fn handle_conn(fd: i32, payload: str) needs { std.sys.Net } {
+    let buf: std.bytes.Bytes = std.bytes.Bytes.new()
+    let head: Option<RequestHead> = .None
+    loop {
+        let f = std.os.from_raw(fd)
+        let n: u64 = try { std.sys.Net.recv_upto(f, mut buf, 4096)? } catch { std.sys.IoError { .. } => 0 }
+        let _ = std.os.into_raw(move f)
+        if n == 0 { break }
+        let at = std.bytes.find(buf, 0, buf.len(), "\r\n\r\n")
+        if at < buf.len() {
+            head = parse_head(buf)
+            break
+        }
+        if buf.len() > 65536 { break }
+    }
+    let resp = match head {
+        .None => response_not_found(false),
+        .Some(r) => {
+            if r.method != "GET" && r.method != "HEAD" {
+                response_not_allowed()
+            } else if !r.host.is_empty() && !loopback_host_ok(r.host) {
+                response_forbidden(r.method != "HEAD")
+            } else if r.path == "" || r.path == "/" || r.path == "/index.html" {
+                response_ok(payload, r.method != "HEAD")
+            } else {
+                response_not_found(r.method != "HEAD")
+            }
+        },
+    }
+    let f = std.os.from_raw(fd)
+    try { std.sys.Net.send(f, std.bytes.of_str(resp))? } catch { std.sys.IoError { .. } => () }
+    let _ = std.os.into_raw(move f)
+}
+
+fn accept_and_handle(listener: i32, payload: str) needs { std.sys.Net } {
+    let l = std.os.from_raw(listener)
+    let client: Option<std.os.Fd> = try { .Some(std.sys.Net.accept(l)?) } catch { std.sys.IoError { .. } => .None }
+    let _ = std.os.into_raw(move l)
+    match client {
+        .Some(c) => {
+            let cfd = std.os.into_raw(move c)
+            handle_conn(cfd, payload)
+            close_raw_fd(cfd)
+        },
+        .None => (),
+    }
+}
+
+fn serve_on(move listener: std.os.Fd, payload: str, addr: str) -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Stdio } {
+    let raw = std.os.into_raw(move listener)
+    let poll_open: Option<std.sys.Poller> = try { .Some(std.sys.Poll.open()?) } catch { std.sys.IoError { .. } => .None }
+    let .Some(p) = poll_open else {
+        std.sys.Stdio.eprintln("miau-local-year: no se pudo abrir la cola de eventos")
+        close_raw_fd(raw)
+        return 2
+    }
+    let watcher_open: Option<std.sys.SignalWatcher> = try { .Some(std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term])?) } catch { std.sys.IoError { .. } => .None }
+    let .Some(w) = watcher_open else {
+        std.sys.Poll.close(mut p) ?? ()
+        close_raw_fd(raw)
+        return 2
+    }
+    let listener_registered: bool = try { std.sys.Poll.register(mut p, raw, std.sys.Token { raw: LISTENER_TOKEN }, std.sys.Interest.of(.Readable))?; true } catch { std.sys.IoError { .. } => false }
+    let signal_registered: bool = match std.sys.Signals.poll_fd(w) {
+        .Some(fd) => try { std.sys.Poll.register_fd(mut p, fd, std.sys.Token { raw: SIGNAL_TOKEN }, std.sys.Interest.of(.Readable))?; true } catch { std.sys.IoError { .. } => false },
+        .None => true,
+    }
+    if !listener_registered || !signal_registered {
+        std.sys.Signals.close(move w) ?? ()
+        std.sys.Poll.close(mut p) ?? ()
+        close_raw_fd(raw)
+        return 2
+    }
+    let msg = "Wrapped servido en http://${addr} (Ctrl+C para detener)\n"
+    let msg_failed: Option<u8> = try { std.sys.Stdio.write_out_no_sigpipe(std.bytes.of_str(msg))?; .None } catch {
+        std.sys.IoError { kind, .. } => match kind {
+            .BrokenPipe => .Some(0u8),
+            _ => .Some(2u8),
+        },
+    }
+    match msg_failed {
+        .Some(code) => {
+            std.sys.Signals.close(move w) ?? ()
+            std.sys.Poll.close(mut p) ?? ()
+            close_raw_fd(raw)
+            return code
+        },
+        .None => (),
+    }
+    let events: Vec<std.sys.PollEvent> = Vec.with_capacity(std.sys.POLL_BATCH)
+    let stop: Option<u8> = .None
+    while stop is .None {
+        let n: u64 = try { std.sys.Poll.wait(mut p, mut events, .None)? } catch { std.sys.IoError { .. } => { stop = .Some(2u8); 0u64 } }
+        let i: u64 = 0
+        while i < n && stop is .None {
+            let ev = events[i]
+            if ev.token.raw == SIGNAL_TOKEN {
+                stop = .Some(0u8)
+            } else if ev.token.raw == LISTENER_TOKEN {
+                accept_and_handle(raw, payload)
+            }
+            i = i + 1
+        }
+    }
+    let code = stop ?? 2u8
+    std.sys.Signals.close(move w) ?? ()
+    std.sys.Poll.close(mut p) ?? ()
+    close_raw_fd(raw)
+    code
+}
+
+pub fn serve_html(content: str, port: u16) -> u8 needs { std.sys.Net, std.sys.Poll, std.sys.Signals, std.sys.Stdio } {
+    let addr = "127.0.0.1:${u64_to_string(port.to_u64())}"
+    let opened: Option<std.os.Fd> = try { .Some(std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.from_bits(2130706433), port), std.sys.ListenOptions {})?) } catch {
+        std.sys.IoError { kind, path } => {
+            std.sys.Stdio.eprintln("miau-local-year: listen ${errno_name(kind)} ${path}")
+            .None
+        },
+    }
+    let .Some(listener) = opened else { return 2 }
+    serve_on(move listener, content, addr)
+}

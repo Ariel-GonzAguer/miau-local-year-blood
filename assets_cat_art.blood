@@ -1,0 +1,6 @@
+namespace miau_local_year
+
+/// Arte ASCII del gato (Hayley Jane Wakenshaw, Flump).
+pub fn cat_art() -> str {
+    ",-.       _,---._ __  / \\\n /  )    .-'       `./ /   \\\n(  (   ,'            `/    /|\n \\  `-\"             \\'\\   / |\n  `.              ,  \\ \\ /  |\n   /`.          ,'-`----Y   |\n  (            ;        |   '\n  |  ,-.    ,-'         |  /\n  |  | (   |        hjw | /\n  )  |  \\  `.___________|/\n  `--'   `--'"
+}

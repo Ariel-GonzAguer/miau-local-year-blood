@@ -1,0 +1,5 @@
+Package {
+    name: "miau_local_year"
+    entry: "miau_local_year.main"
+    caps: [.Fs, .Net, .Process, .Env, .Stdio, .Clock]
+}

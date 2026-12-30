@@ -1,0 +1,161 @@
+namespace miau_local_year
+
+pub fn pad4_i32(value: i32) -> str {
+    let n: u64 = if value < 0 { (0 - value).to_u64() } else { value.to_u64() }
+    let s = std.text.show<u64>(n)
+    let body = if s.len() == 1 { "000${s}" }
+        else if s.len() == 2 { "00${s}" }
+        else if s.len() == 3 { "0${s}" }
+        else { s }
+    if value < 0 { "-${body}" } else { body }
+}
+
+pub fn i64_to_string(v: i64) -> str {
+    std.text.show<i64>(v)
+}
+
+pub fn u64_to_string(v: u64) -> str {
+    std.text.show<u64>(v)
+}
+
+pub fn fmt(number: i64) -> str {
+    let sign = if number < 0 { "-" } else { "" }
+    let abs: u64 = if number < 0 { (0 - number).to_u64() } else { number.to_u64() }
+    let raw = u64_to_string(abs)
+    let n = raw.len()
+    let out: str = ""
+    let i: u64 = 0
+    while i < n {
+        std.text.push_byte(mut out, raw.byte(i))
+        let from_end = n - i
+        if from_end > 1 && from_end % 3 == 1 {
+            out.push(".")
+        }
+        i = i + 1
+    }
+    "${sign}${out}"
+}
+
+pub fn fmt_u64(number: u64) -> str {
+    fmt(number.to_i64())
+}
+
+pub fn html_escape(input: str) -> str {
+    input
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+        .replace("'", "&#x27;")
+}
+
+pub fn contains_str(hay: str, needle: str) -> bool {
+    hay.contains(needle)
+}
+
+pub fn starts_with_str(hay: str, needle: str) -> bool {
+    hay.starts_with(needle)
+}
+
+pub fn to_lower(s: str) -> str {
+    std.text.lower(s)
+}
+
+pub fn timestamp_from_ms(ts_ms: i64) -> std.time.Timestamp {
+    let secs = ts_ms / 1000
+    let nanos = (ts_ms % 1000) * 1000000
+    std.time.Timestamp { ns: secs * 1000000000 + nanos }
+}
+
+pub fn local_date_time(ts_ms: i64) -> std.time.DateTime needs { std.sys.Clock } {
+    let ts = timestamp_from_ms(ts_ms)
+    try { std.time.local(ts)? } catch { std.sys.IoError { .. } => std.time.utc(ts) }
+}
+
+pub fn local_zone_offset(ts_ms: i64) -> i64 needs { std.sys.Clock } {
+    let ts = timestamp_from_ms(ts_ms)
+    try { std.sys.Clock.zone_offset(ts)? } catch { std.sys.IoError { .. } => 0 }
+}
+
+pub fn iso_utc_from_timestamp_ms(ts_ms: i64) -> str {
+    let dt = std.time.utc(timestamp_from_ms(ts_ms))
+    let y: i32 = dt.date.year
+    let mo: u8 = dt.date.month
+    let d: u8 = dt.date.day
+    let hh: u8 = dt.time.hour
+    let mm: u8 = dt.time.minute
+    let ss: u8 = dt.time.second
+    let y_s = pad4_i32(y)
+    "${y_s}-${pad2(mo.to_u64())}-${pad2(d.to_u64())}T${pad2(hh.to_u64())}:${pad2(mm.to_u64())}:${pad2(ss.to_u64())}.000Z"
+}
+
+pub fn iso_local_from_timestamp_ms(ts_ms: i64) -> str needs { std.sys.Clock } {
+    let dt = local_date_time(ts_ms)
+    let y: i32 = dt.date.year
+    let mo: u8 = dt.date.month
+    let d: u8 = dt.date.day
+    let hh: u8 = dt.time.hour
+    let mm: u8 = dt.time.minute
+    let ss: u8 = dt.time.second
+    let y_s = pad4_i32(y)
+    "${y_s}-${pad2(mo.to_u64())}-${pad2(d.to_u64())} ${pad2(hh.to_u64())}:${pad2(mm.to_u64())}:${pad2(ss.to_u64())}"
+}
+
+pub fn local_day_key(ts_ms: i64) -> str needs { std.sys.Clock } {
+    let dt = local_date_time(ts_ms)
+    let y: i32 = dt.date.year
+    let mo: u8 = dt.date.month
+    let d: u8 = dt.date.day
+    "${pad4_i32(y)}-${pad2(mo.to_u64())}-${pad2(d.to_u64())}"
+}
+
+pub fn local_year(ts_ms: i64) -> i64 needs { std.sys.Clock } {
+    local_date_time(ts_ms).date.year.to_i64()
+}
+
+pub fn local_hour(ts_ms: i64) -> u64 needs { std.sys.Clock } {
+    let hh: u8 = local_date_time(ts_ms).time.hour
+    hh.to_u64()
+}
+
+pub fn now_local_iso() -> str needs { std.sys.Clock } {
+    let t = std.time.wall_ns()
+    let ts = std.time.Timestamp { ns: t }
+    let dt = try { std.time.local(ts)? } catch { std.sys.IoError { .. } => std.time.utc(ts) }
+    let offset = try { std.sys.Clock.zone_offset(ts)? } catch { std.sys.IoError { .. } => 0 }
+    let sign = if offset >= 0 { "+" } else { "-" }
+    let abs: u64 = if offset < 0 { (0 - offset).to_u64() } else { offset.to_u64() }
+    let y: i32 = dt.date.year
+    let mo: u8 = dt.date.month
+    let d: u8 = dt.date.day
+    let hh: u8 = dt.time.hour
+    let mm: u8 = dt.time.minute
+    let ss: u8 = dt.time.second
+    let y_s = pad4_i32(y)
+    "${y_s}-${pad2(mo.to_u64())}-${pad2(d.to_u64())}T${pad2(hh.to_u64())}:${pad2(mm.to_u64())}:${pad2(ss.to_u64())}${sign}${pad2(abs / 3600)}:${pad2((abs % 3600) / 60)}"
+}
+
+pub fn now_local_year() -> u64 needs { std.sys.Clock } {
+    let t = std.time.wall_ns()
+    let ts = std.time.Timestamp { ns: t }
+    let dt = try { std.time.local(ts)? } catch { std.sys.IoError { .. } => std.time.utc(ts) }
+    let y: i32 = dt.date.year
+    if y < 0 { 0 } else { y.to_u64() }
+}
+
+pub fn day_key_to_epoch_days(day_key: str) -> i64 {
+    if day_key.len() < 10 { return 0 }
+    let y_s = day_key[0..4].clone()
+    let m_s = day_key[5..7].clone()
+    let d_s = day_key[8..10].clone()
+    let y = try { std.num.parse_i64(y_s)? } catch { std.Malformed { .. } => 0, std.Overflow { .. } => 0 }
+    let m = try { std.num.parse_i64(m_s)? } catch { std.Malformed { .. } => 1, std.Overflow { .. } => 1 }
+    let d = try { std.num.parse_i64(d_s)? } catch { std.Malformed { .. } => 1, std.Overflow { .. } => 1 }
+    let yy = if m <= 2 { y - 1 } else { y }
+    let era = if yy >= 0 { yy } else { yy - 399 } / 400
+    let yoe = yy - era * 400
+    let mp = m + if m > 2 { -3 } else { 9 }
+    let doy = (153 * mp + 2) / 5 + d - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    era * 146097 + doe - 719468
+}

@@ -1,0 +1,135 @@
+namespace miau_local_year
+
+fn paint(text: str, code: str, enabled: bool) -> str {
+    if !enabled { return text.clone() }
+    "\u{1b}[${code}m${text}\u{1b}[0m"
+}
+
+fn bold(text: str, color: bool) -> str { paint(text, "1", color) }
+fn dim(text: str, color: bool) -> str { paint(text, "2", color) }
+fn red(text: str, color: bool) -> str { paint(text, "91", color) }
+fn green(text: str, color: bool) -> str { paint(text, "92", color) }
+fn cyan(text: str, color: bool) -> str { paint(text, "96", color) }
+
+fn utf16_len(text: str) -> u64 {
+    let n: u64 = 0
+    for c: u32 in std.text.chars(text) {
+        if c > 65535u32 { n = n + 2 } else { n = n + 1 }
+    }
+    n
+}
+
+fn pad_end(text: str, width: u64) -> str {
+    let units = utf16_len(text)
+    if units >= width { return text.clone() }
+    "${text}${std.text.repeat(" ", width - units)}"
+}
+
+fn pad_start(text: str, width: u64) -> str {
+    let units = utf16_len(text)
+    if units >= width { return text.clone() }
+    "${std.text.repeat(" ", width - units)}${text}"
+}
+
+fn join_str(items: Vec<str>, sep: str) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    while i < items.len() {
+        if i > 0 { out.push(sep.clone()) }
+        out.push(items[i].clone())
+        i = i + 1
+    }
+    out
+}
+
+fn min_u64(a: u64, b: u64) -> u64 {
+    if a < b { a } else { b }
+}
+
+pub fn render_text(data: WrappedReport, color: bool) -> str {
+    let lines: Vec<str> = Vec.new()
+    let rule = std.text.repeat("═", 54)
+    lines.push(red(cat_art(), color))
+    lines.push(red(rule, color))
+    lines.push(paint("  miau-local-year ${u64_to_string(data.year)}", "1;91", color))
+    lines.push(dim("  Creado por Gato Rojo Lab · https://gatorojolab.com", color))
+    lines.push(red(rule, color))
+    let totals = data.totals.clone()
+    lines.push("  ${bold(fmt_u64(totals.commits), color)} commits · ${bold(fmt_u64(totals.repos), color)} repos · ${green("+${fmt_u64(totals.additions)}", color)} / ${red("-${fmt_u64(totals.deletions)}", color)} líneas")
+    lines.push("  ${fmt_u64(totals.active_days)} días activos · ${fmt_u64(totals.authors)} autores")
+    lines.push("")
+    lines.push(bold("REPOS", color))
+    let max_commits: u64 = 0
+    let ri: u64 = 0
+    while ri < data.repos.len() {
+        if data.repos[ri].commits > max_commits { max_commits = data.repos[ri].commits }
+        ri = ri + 1
+    }
+    let rj: u64 = 0
+    while rj < data.repos.len() {
+        let repo = data.repos[rj].clone()
+        let scaled = (48u64 * repo.commits + max_commits) / (2u64 * max_commits)
+        let filled = if scaled == 0 { 1u64 } else { scaled }
+        let bar = std.text.concat(std.text.repeat("█", filled), std.text.repeat("░", 24 - filled))
+        let bar_colored = if repo.commits == max_commits { red(bar, color) } else { cyan(bar, color) }
+        let commits_label = bold(pad_start(u64_to_string(repo.commits), 4), color)
+        lines.push("  ${pad_end(repo.name, 22)} ${commits_label} commits ${bar_colored} ${green("+${fmt_u64(repo.additions)}", color)} / ${red("-${fmt_u64(repo.deletions)}", color)}")
+        let details: Vec<str> = Vec.new()
+        if repo.languages.len() > 0 {
+            let top_language = repo.languages[0].clone()
+            details.push("${top_language.name} (+${fmt_u64(top_language.lines)})")
+        }
+        if repo.files.len() > 0 {
+            details.push(repo.files[0].name.clone())
+        }
+        if repo.busiest_day.commits > 1 {
+            details.push("pico ${repo.busiest_day.date} (${repo.busiest_day.commits})")
+        }
+        if details.len() > 0 {
+            lines.push(dim("     └─ ${join_str(details, " · ")}", color))
+        }
+        rj = rj + 1
+    }
+    lines.push("")
+    lines.push(bold("PREMIOS DEL AÑO", color))
+    let ai: u64 = 0
+    while ai < data.awards.len() {
+        let award = data.awards[ai].clone()
+        lines.push("  ${red("▸", color)} ${pad_end(award.title, 24)} ${bold(award.value, color)}")
+        if !award.detail.is_empty() {
+            lines.push(dim("      ${award.detail}", color))
+        }
+        ai = ai + 1
+    }
+    lines.push("")
+    lines.push(bold("ARCHIVOS MÁS TOCADOS", color))
+    let file_n = min_u64(5, data.top_files.len())
+    let fi: u64 = 0
+    while fi < file_n {
+        let item = data.top_files[fi].clone()
+        lines.push("  ${pad_start(u64_to_string(item.count), 4)}  ${item.name}")
+        fi = fi + 1
+    }
+    lines.push("")
+    lines.push(bold("LENGUAJES POR LÍNEAS AGREGADAS", color))
+    if data.languages.len() > 0 {
+        let max_lines: u64 = if data.languages[0].lines == 0 { 1u64 } else { data.languages[0].lines }
+        let lang_n = min_u64(5, data.languages.len())
+        let li: u64 = 0
+        while li < lang_n {
+            let item = data.languages[li].clone()
+            let scaled = (36u64 * item.lines + max_lines) / (2u64 * max_lines)
+            let bar_len = if scaled == 0 { 1u64 } else { scaled }
+            lines.push("  ${pad_end(item.name, 12)} ${cyan(std.text.repeat("█", bar_len), color)} ${fmt_u64(item.lines)}")
+            li = li + 1
+        }
+    }
+    let out: str = ""
+    let ji: u64 = 0
+    while ji < lines.len() {
+        out.push(lines[ji].clone())
+        out.push("\n")
+        ji = ji + 1
+    }
+    out
+}

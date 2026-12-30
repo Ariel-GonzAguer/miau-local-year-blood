@@ -1,0 +1,26 @@
+namespace miau_local_year
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Stdio, std.sys.Net } {
+    provide { std.sys.Poll.Live, std.sys.Signals.Live } {
+        let argv = std.os.args()
+        try {
+            run(argv.clone())?
+        } catch {
+            CliFail { message } => {
+                std.sys.Stdio.eprintln("miau-local-year: ${message}")
+                2
+            },
+            NoCommits { year } => {
+                std.sys.Stdio.eprintln("miau-local-year: No hay commits en ${u64_to_string(year)} en los repositorios indicados")
+                2
+            },
+            std.sys.IoError { kind, path } => match kind {
+                .BrokenPipe => 0,
+                _ => {
+                    std.sys.Stdio.eprintln("miau-local-year: ${path}")
+                    2
+                },
+            },
+        }
+    }
+}

@@ -1,0 +1,169 @@
+namespace miau_local_year
+
+fn round_div(numerator: u64, denominator: u64) -> u64 {
+    (2u64 * numerator + denominator) / (2u64 * denominator)
+}
+
+fn build_repo_files_items(repo: RepoSummary) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    while i < repo.files.len() && i < 3 {
+        let item = repo.files[i].clone()
+        out.push("<li><code>${html_escape(item.name)}</code><span aria-hidden=\"true\">${fmt_u64(item.count)}×</span><span class=\"sr-only\">${fmt_u64(item.count)} cambios</span></li>")
+        i = i + 1
+    }
+    out
+}
+
+fn build_repo_lang_items(repo: RepoSummary) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    while i < repo.languages.len() && i < 3 {
+        let item = repo.languages[i].clone()
+        out.push("<li><span>${html_escape(item.name)}</span><span aria-hidden=\"true\">+${fmt_u64(item.lines)}</span><span class=\"sr-only\">${fmt_u64(item.lines)} líneas agregadas</span></li>")
+        i = i + 1
+    }
+    out
+}
+
+fn build_repo_card(repo: RepoSummary, index: u64, max_commits: u64) -> str {
+    let heading_id = "repo-${index}"
+    let percent = round_div(100u64 * repo.commits, max_commits)
+    let files_items = build_repo_files_items(repo.clone())
+    let lang_items = build_repo_lang_items(repo.clone())
+    let out: str = ""
+    out.push("<article class=\"card repo\" aria-labelledby=\"${heading_id}\">")
+    out.push("<header><h3 id=\"${heading_id}\">${html_escape(repo.name)}</h3>")
+    out.push("<span class=\"pill\">${fmt_u64(repo.commits)} commits</span></header>")
+    out.push("<div class=\"bar\" aria-hidden=\"true\"><span style=\"width:${percent}%\"></span></div>")
+    out.push("<dl class=\"stats\">")
+    out.push("<div><dt>Agregadas</dt><dd class=\"add\">+${fmt_u64(repo.additions)}</dd></div>")
+    out.push("<div><dt>Borradas</dt><dd class=\"del\">-${fmt_u64(repo.deletions)}</dd></div>")
+    out.push("</dl>")
+    out.push("<div class=\"two-col\">")
+    out.push("<div><h4>Top archivos</h4><ul>${files_items}</ul></div>")
+    out.push("<div><h4>Lenguajes</h4><ul>${lang_items}</ul></div>")
+    out.push("</div>")
+    out.push("<p class=\"muted\">${html_escape(repo.first.date)} → ${html_escape(repo.last.date)} · ")
+    out.push("pico ${html_escape(repo.busiest_day.date)} (${fmt_u64(repo.busiest_day.commits)}) · ")
+    out.push("hora ${pad2(repo.busiest_hour.hour)}:00</p></article>")
+    out
+}
+
+pub fn render_html(data: WrappedReport) -> str {
+    let totals = data.totals.clone()
+    let max_commits: u64 = 1
+    let i: u64 = 0
+    while i < data.repos.len() {
+        if data.repos[i].commits > max_commits { max_commits = data.repos[i].commits }
+        i = i + 1
+    }
+    let award_cards: str = ""
+    let ai: u64 = 0
+    while ai < data.awards.len() {
+        let award = data.awards[ai].clone()
+        award_cards.push("<article class=\"award\"><h3>${html_escape(award.title)}</h3><p class=\"value\">${html_escape(award.value)}</p><p class=\"detail\">${html_escape(award.detail)}</p></article>")
+        ai = ai + 1
+    }
+    let repo_cards: str = ""
+    let ri: u64 = 0
+    while ri < data.repos.len() {
+        repo_cards.push(build_repo_card(data.repos[ri].clone(), ri, max_commits))
+        ri = ri + 1
+    }
+    let top_files: str = ""
+    let fi: u64 = 0
+    while fi < data.top_files.len() && fi < 6 {
+        let item = data.top_files[fi].clone()
+        top_files.push("<li><code>${html_escape(item.name)}</code><span aria-hidden=\"true\">${fmt_u64(item.count)}×</span><span class=\"sr-only\">${fmt_u64(item.count)} cambios</span></li>")
+        fi = fi + 1
+    }
+    let max_lines: u64 = 1
+    if data.languages.len() > 0 && data.languages[0].lines > 1 { max_lines = data.languages[0].lines }
+    let languages: str = ""
+    let li: u64 = 0
+    while li < data.languages.len() && li < 6 {
+        let item = data.languages[li].clone()
+        let width = round_div(100u64 * item.lines, max_lines)
+        let clamped = if width < 4 { 4u64 } else { width }
+        languages.push("<li><span>${html_escape(item.name)}</span><span aria-hidden=\"true\">+${fmt_u64(item.lines)}</span><span class=\"sr-only\">${fmt_u64(item.lines)} líneas agregadas</span><div class=\"langbar\" aria-hidden=\"true\" style=\"width:${clamped}%\"></div></li>")
+        li = li + 1
+    }
+    let commit_types: str = ""
+    let ti: u64 = 0
+    while ti < data.commit_types.len() && ti < 6 {
+        let item = data.commit_types[ti].clone()
+        commit_types.push("<li><span>${html_escape(item.name)}</span><span aria-hidden=\"true\">${fmt_u64(item.count)}</span><span class=\"sr-only\">${fmt_u64(item.count)} commits</span></li>")
+        ti = ti + 1
+    }
+    let year = html_escape(u64_to_string(data.year))
+    let page = """
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="${CSP}">
+<meta name="author" content="Gato Rojo Lab">
+<link rel="author" href="https://gatorojolab.com">
+<title>miau-local-year ${year}</title>
+<style>${html_style()}</style>
+</head>
+<body>
+<a class="skip-link" href="#contenido">Saltar al contenido</a>
+<div class="wrap">
+  <header class="hero">
+    <p class="kicker">miau-local-year</p>
+    <h1>miau-local-year ${year}</h1>
+    <p>${fmt_u64(totals.commits)} commits en ${fmt_u64(totals.repos)} repos · ${fmt_u64(totals.active_days)} días activos</p>
+    <p class="by">Creado por <a href="https://gatorojolab.com">Gato Rojo Lab</a></p>
+  </header>
+  <main id="contenido">
+    <section aria-label="Totales del año">
+      <dl class="totals">
+        <div class="total"><dt>Commits</dt><dd>${fmt_u64(totals.commits)}</dd></div>
+        <div class="total add"><dt>Líneas agregadas</dt><dd>+${fmt_u64(totals.additions)}</dd></div>
+        <div class="total del"><dt>Líneas borradas</dt><dd>-${fmt_u64(totals.deletions)}</dd></div>
+        <div class="total"><dt>Repos</dt><dd>${fmt_u64(totals.repos)}</dd></div>
+        <div class="total"><dt>Autores</dt><dd>${fmt_u64(totals.authors)}</dd></div>
+      </dl>
+    </section>
+    <section aria-labelledby="titulo-premios">
+      <h2 id="titulo-premios">Premios del año</h2>
+      <div class="awards">${award_cards}</div>
+    </section>
+    <section aria-labelledby="titulo-repos">
+      <h2 id="titulo-repos">Repos</h2>
+      <div class="repos">${repo_cards}</div>
+    </section>
+    <section aria-labelledby="titulo-detalle">
+      <h2 id="titulo-detalle">Detalle</h2>
+      <div class="lists">
+        <div class="panel"><h3>Archivos más tocados</h3><ul>${top_files}</ul></div>
+        <div class="panel"><h3>Lenguajes</h3><ul>${languages}</ul></div>
+        <div class="panel"><h3>Tipos de commit</h3><ul>${commit_types}</ul></div>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <p>Creado por <a href="https://gatorojolab.com">Gato Rojo Lab</a> · Generado con <code>miau-local-year</code> · ${html_escape(data.generated_at)}</p>
+    <p class="credits">Maullido: <a href="https://commons.wikimedia.org/wiki/File:Meow.ogg" rel="noopener noreferrer" target="_blank">Meow.ogg</a> de Dan Crosby (<a href="https://creativecommons.org/licenses/by-sa/3.0/" rel="noopener noreferrer" target="_blank">CC BY-SA 3.0</a>) · Gato ASCII: <a href="https://www.asciiart.eu/art/8c5113000921d06a" rel="noopener noreferrer" target="_blank">Hayley Jane Wakenshaw (Flump)</a></p>
+  </footer>
+</div>
+<div class="cat-lane" id="cat-lane">
+  <button type="button" class="cat-button" id="cat-button" aria-label="Gato caminando. Presioná para escucharlo decir miau.">
+    <span class="cat-shadow" aria-hidden="true"></span>
+    <span class="cat-walk" aria-hidden="true"><span class="cat-body"></span></span>
+    <span class="cat-front" aria-hidden="true">${cat_front_svg()}</span>
+  </button>
+  <span class="cat-bubble" id="cat-bubble" role="status" aria-live="polite" aria-atomic="true"></span>
+</div>
+<audio id="cat-meow" preload="auto" src="${meow_sound_data_uri()}" aria-hidden="true"></audio>
+<script>${cat_script()}</script>
+</body>
+</html>
+"""
+    page.push("\n")
+    page
+}
