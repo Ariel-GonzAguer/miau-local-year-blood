@@ -143,6 +143,11 @@ su ruta.
   `src/cat-*.ts` del repo original, regenerá con `python3 gen_assets.py`.
 - Las respuestas 405/403/404 envían `Content-Length` en vez del `Transfer-Encoding: chunked` que
   agrega Node; las cabeceras de seguridad y los cuerpos son idénticos.
+- La barra de lenguajes de GitHub muestra solo Python porque Linguist (el detector de GitHub)
+  aún no conoce Blood: los archivos `.blood` no cuentan para las estadísticas y el único archivo
+  clasificable es `gen_assets.py`. El proyecto real está escrito 100% en Blood; `.gitattributes`
+  ya declara `*.blood linguist-language=Blood`, así que la barra se corrige sola cuando Linguist
+  agregue el lenguaje (hay un PR abierto en github-linguist).
 
 ## Créditos y licencia
 
