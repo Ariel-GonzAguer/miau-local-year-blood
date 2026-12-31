@@ -1,33 +1,107 @@
 # miau-local-year-blood
 
 Migración completa de [`miau-local-year`](https://github.com/Ariel-GonzAguer/miau-local-year) a
-[Blood](https://blood.land) (v0.0.28), creado por [Gato Rojo Lab](https://gatorojolab.com).
+[Blood](https://blood-lang.org) (v0.0.28), creado por [Gato Rojo Lab](https://gatorojolab.com).
 Reproduce la misma interfaz del CLI original en TypeScript: mismos flags, mismo JSON (contrato
 `snake_case` estable), mismo HTML autocontenido con gato interactivo, mismo servidor local en
 `127.0.0.1` y la suite de tests portada a `test "..."`.
 
+## Instalación rápida
+
+1. Instalá Blood una vez por máquina. La librería estándar viene dentro del toolchain, así que
+   no hay paso de instalación de dependencias:
+
+   ```sh
+   curl -fsSL https://blood-lang.org/install.sh | sh
+   export PATH="$HOME/.blood/bin:$PATH"   # agregalo a ~/.profile o ~/.bashrc
+   ```
+
+2. Cloná y compilá:
+
+   ```sh
+   git clone https://github.com/Ariel-GonzAguer/miau-local-year-blood
+   cd miau-local-year-blood
+   blood build . -o miau-local-year
+   ```
+
+3. Ejecutá:
+
+   ```sh
+   ./miau-local-year ~/repo --year 2026
+   ```
+
+El binario resultante es un ejecutable nativo de ~1 MB que solo depende de glibc: no necesita
+Node, Blood ni ninguna runtime para correr. Podés copiarlo a cualquier Linux x86-64 (glibc 2.27+)
+y usarlo directamente; el toolchain solo hace falta para compilar. En macOS 15+ (Apple Silicon)
+compilá en esa máquina con los mismos comandos.
+
+## Uso
+
 ```
-./miau-local-year [paths ...] [--year YEAR] [--json] [--html FILE] [--serve] [--port PORT]
-                  [--no-color] [--version] [-h]
+miau-local-year [paths ...] [--year YEAR] [--json] [--html FILE] [--serve] [--port PORT]
+                [--no-color] [--version] [-h]
 ```
 
-## Requisitos
+| Ejemplo | Qué hace |
+|---|---|
+| `miau-local-year ~/repo --year 2026` | Recap del año en la terminal (color automático según TTY) |
+| `miau-local-year ~/repo --year 2026 --json` | Informe como JSON |
+| `miau-local-year ~/repo --year 2026 --html recap.html` | HTML autocontenido con el gato interactivo |
+| `miau-local-year ~/repo --year 2026 --serve` | Sirve el HTML en http://127.0.0.1:8765 |
+| `miau-local-year ~/repo --year 2026 --serve --port 9000` | Igual, en el puerto 9000 |
+| `miau-local-year ~/repo --year 2025 --no-color` | Otro año, sin colores |
 
-- Blood 0.0.28 (`blood` en `PATH` o `$HOME/.blood/bin/blood`).
-- Clang 16+ y `lld` para compilar y correr los tests nativos.
-- `git` del sistema (igual que el original).
+Sin `paths` analiza el directorio actual; con un directorio padre escanea sus hijos y detecta
+los repos git que contenga. También acepta `~` y rutas relativas.
 
-## Comandos
+### Comando global
+
+El equivalente de `pnpm link --global` de la versión TypeScript: copiá el binario a tu PATH y
+usalo desde cualquier directorio.
+
+```sh
+cp miau-local-year ~/.local/bin/
+miau-local-year ~/repo --year 2026
+```
+
+### Informe web con --serve
+
+`--serve` levanta un servidor solo en `127.0.0.1` (sin red saliente). Abrí
+http://127.0.0.1:8765 en el navegador, clickeá al gato para que diga miau y detené el proceso
+con Ctrl+C. Solo acepta métodos `GET`/`HEAD` y verifica que el header `Host` sea loopback.
+
+## Desarrollo
 
 | Objetivo | Comando |
 |---|---|
 | Typecheck | `blood check .` |
 | Compilar binario | `blood build . -o miau-local-year` |
+| Recompilar tras cambiar código | `blood build . -o ~/.local/bin/miau-local-year` |
+| Compilar y ejecutar en un paso | `blood run . -- ~/repo --year 2026` |
 | Tests | `blood build . -o miau-local-year && MIAU_LOCAL_YEAR_BIN=./miau-local-year blood test .` |
 | Lint | `blood lint .` |
 
-El test `CLI exporta JSON, HTML y valida año` lanza el binario construido, como el test original
-lanza `dist/cli.js`: construí el binario primero y exportá `MIAU_LOCAL_YEAR_BIN` con su ruta.
+El test `CLI exporta JSON, HTML y valida año` lanza el binario construido, como el test
+original lanza `dist/cli.js`: construí el binario primero y exportá `MIAU_LOCAL_YEAR_BIN` con
+su ruta.
+
+## Requisitos
+
+- Blood 0.0.28 (`blood` en `PATH` o `$HOME/.blood/bin/blood`), solo para compilar y testear.
+- Linux x86-64: glibc 2.27+, Clang 16+ y `lld`, CPU Intel Haswell / AMD Zen o más nueva.
+  macOS 15+ (Apple Silicon): Xcode Command Line Tools. El binario compilado corre en la
+  plataforma donde se compiló.
+- `git` del sistema (igual que el original).
+
+## Comparación con la versión TypeScript
+
+| | TypeScript (original) | Blood (este repo) |
+|---|---|---|
+| Instalar dependencias | `pnpm install` | no existe: la std viene en el toolchain |
+| Compilar | `pnpm build` | `blood build . -o miau-local-year` |
+| Ejecutar | `node dist/cli.js` (requiere Node) | binario nativo (no requiere nada) |
+| Comando global | `pnpm link --global` | copiar el binario al PATH |
+| Tests | `pnpm test` | `blood test .` |
 
 ## Comportamiento
 
