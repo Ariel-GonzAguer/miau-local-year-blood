@@ -1,6 +1,6 @@
 # miau-local-year-blood
 
-Puerto completo de [`miau-local-year`](https://github.com/Ariel-GonzAguer/miau-local-year) a
+Migración completa de [`miau-local-year`](https://github.com/Ariel-GonzAguer/miau-local-year) a
 [Blood](https://blood.land) (v0.0.28), creado por [Gato Rojo Lab](https://gatorojolab.com).
 Reproduce la misma interfaz del CLI original en TypeScript: mismos flags, mismo JSON (contrato
 `snake_case` estable), mismo HTML autocontenido con gato interactivo, mismo servidor local en
